@@ -21,6 +21,12 @@ from syngen.ml.utils import ProgressBarHandler
 
 
 class Reporter:
+    """
+    The base of the reporters. A subclass implements `report()`, which builds the report
+    and returns `False` when it skipped the report and wrote no file (for example, when
+    the table has too few rows for its metrics); any other result means the report was built.
+    """
+
     def __init__(
         self,
         table_name: str,
@@ -314,9 +320,15 @@ class Report:
             f"'{reporter.table_name}' has started"
         )
 
-        reporter.report()
+        result = reporter.report()
 
-        if (
+        if result is False:
+            # The reporter skipped the report and wrote no file (EPMCTDM-8057)
+            message = (
+                f"The {reporter.__class__.report_type} report of the table - "
+                f"'{reporter.table_name}' is skipped"
+            )
+        elif (
                 reporter.__class__.report_type == "accuracy"
                 and "accuracy" not in reporter.config["reports"]
                 and "metrics_only" in reporter.config["reports"]
