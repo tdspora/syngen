@@ -148,3 +148,88 @@ def test_report_with_date_column_in_composite_pk(
         assert "startdate" not in data.columns
         assert pd.api.types.is_numeric_dtype(data["enddate"])
     rp_logger.info(SUCCESSFUL_MESSAGE)
+
+
+def _stub_reporter(report_type: str, result, reports: list):
+    """A reporter with only what 'Report._launch_reporter' reads; its 'report()' returns result"""
+    stub_class = type(
+        "StubReporter", (), {"report_type": report_type, "report": lambda self: result}
+    )
+    reporter = stub_class()
+    reporter.table_name = TABLE_NAME
+    reporter.config = {"reports": reports}
+    return reporter
+
+
+def _launch_and_collect_messages(reporter) -> list:
+    from syngen.ml.reporters import Report
+
+    with patch.object(Report, "_log_and_update_progress") as log_and_update:
+        Report._launch_reporter(reporter, delta=0.1)
+    return [call.args[1] for call in log_and_update.call_args_list]
+
+
+@pytest.mark.parametrize("report_type", ["accuracy", "privacy"])
+def test_launch_reporter_logs_a_skipped_report_as_skipped(report_type, rp_logger):
+    rp_logger.info(
+        "Test that 'Report._launch_reporter' logs a %s report whose 'report()' "
+        "returns False as skipped, not as generated",
+        report_type,
+    )
+    messages = _launch_and_collect_messages(
+        _stub_reporter(report_type, result=False, reports=[report_type])
+    )
+
+    assert messages[-1] == (
+        f"The {report_type} report of the table - '{TABLE_NAME}' is skipped"
+    )
+    assert not [m for m in messages if "has been generated" in m]
+    assert len(messages) == 2, "the progress bar still advances twice"
+    rp_logger.info(SUCCESSFUL_MESSAGE)
+
+
+@pytest.mark.parametrize("result", [None, True])
+def test_launch_reporter_logs_a_built_report_as_generated(result, rp_logger):
+    rp_logger.info(
+        "Test that 'Report._launch_reporter' logs a report whose 'report()' "
+        "returns %s as generated, as before",
+        result,
+    )
+    messages = _launch_and_collect_messages(
+        _stub_reporter("privacy", result=result, reports=["privacy"])
+    )
+
+    assert messages[-1] == (
+        f"The privacy report of the table - '{TABLE_NAME}' has been generated"
+    )
+    rp_logger.info(SUCCESSFUL_MESSAGE)
+
+
+def test_launch_reporter_logs_metrics_only_as_evaluated(rp_logger):
+    rp_logger.info(
+        "Test that 'Report._launch_reporter' still logs the accuracy metrics "
+        "of 'metrics_only' as evaluated"
+    )
+    messages = _launch_and_collect_messages(
+        _stub_reporter("accuracy", result=None, reports=["metrics_only"])
+    )
+
+    assert messages[-1] == (
+        f"The metrics for the table - '{TABLE_NAME}' have been evaluated"
+    )
+    rp_logger.info(SUCCESSFUL_MESSAGE)
+
+
+def test_launch_reporter_logs_skipped_metrics_only_as_skipped(rp_logger):
+    rp_logger.info(
+        "Test that 'Report._launch_reporter' logs the accuracy metrics of 'metrics_only' "
+        "as skipped, not as evaluated, when 'report()' returns False"
+    )
+    messages = _launch_and_collect_messages(
+        _stub_reporter("accuracy", result=False, reports=["metrics_only"])
+    )
+
+    assert messages[-1] == (
+        f"The accuracy report of the table - '{TABLE_NAME}' is skipped"
+    )
+    rp_logger.info(SUCCESSFUL_MESSAGE)
