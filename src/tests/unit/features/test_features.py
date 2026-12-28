@@ -1,3 +1,4 @@
+import pickle
 import random
 
 import pytest
@@ -16,6 +17,7 @@ from syngen.ml.vae.models.features import (
     ContinuousFeature,
     CategoricalFeature,
     DateFeature,
+    count_decimals,
 )
 from tests.conftest import SUCCESSFUL_MESSAGE, DIR_NAME
 
@@ -496,4 +498,110 @@ def test_select_scaler_is_deterministic_for_borderline_column(rp_logger):
     assert len(set(picks)) == 1, (
         f"scaler choice must be stable regardless of global RNG state, got {set(picks)}"
     )
+    rp_logger.info(SUCCESSFUL_MESSAGE)
+
+
+@pytest.mark.parametrize(
+    "values, expected_decimals",
+    [
+        ([28.4, 15.99, 7.5], 2),
+        ([28.4, None, 15.99], 2),
+        ([28.4, np.inf, -15.99], 2),
+        ([1.0, 2.0, 300.0], 0),
+        ([123456789.45, 0.01], 2),
+        ([0.1 + 0.2, 1.1], 1),
+        ([0.123456, 1.5], 6),
+        ([0.1234567, 1.5], None),
+        ([1 / 3, 2.5], None),
+        ([None, None], None),
+        ([], None),
+    ]
+)
+def test_count_decimals(values, expected_decimals, rp_logger):
+    rp_logger.info("Testing count_decimals with different float values")
+    assert count_decimals(pd.Series(values, dtype="float64")) == expected_decimals
+    rp_logger.info(SUCCESSFUL_MESSAGE)
+
+
+@pytest.mark.parametrize("dtype", ["float32", "Float64", "object"])
+def test_count_decimals_with_other_dtypes(dtype, rp_logger):
+    rp_logger.info(f"Testing count_decimals with the data type '{dtype}'")
+    assert count_decimals(pd.Series([28.4, None, 15.99], dtype=dtype)) == 2
+    rp_logger.info(SUCCESSFUL_MESSAGE)
+
+
+def _fit_continuous_feature(values, **kwargs):
+    data = pd.DataFrame({"price": values})
+    feature = ContinuousFeature(name="price", **kwargs)
+    feature.fit(data)
+    return feature, feature.transform(data)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        np.random.default_rng(0).uniform(-100, 100, 500).round(2),   # MinMaxScaler
+        np.random.default_rng(0).normal(0, 10, 500).round(2),        # StandardScaler
+        np.append(np.random.default_rng(0).uniform(0, 1, 500), 1e6).round(2),  # Quantile
+        np.random.default_rng(0).uniform(1e6, 1e7, 500).round(2),    # beyond float32
+    ]
+)
+def test_continuous_feature_rounds_generated_floats(values, rp_logger):
+    rp_logger.info("Testing that generated float values are rounded to 'decimals'")
+    feature, transformed = _fit_continuous_feature(values, decimals=2)
+    # Shift the values as the decoder does: they are never exactly the original ones
+    result = feature.inverse_transform(transformed + np.float32(1e-4))
+
+    assert result.dtype == "float64"
+    assert np.array_equal(result, np.round(result, 2))
+    rp_logger.info(SUCCESSFUL_MESSAGE)
+
+
+def test_continuous_feature_does_not_generate_negative_zero(rp_logger):
+    rp_logger.info("Testing that small negative values are not rounded to '-0.0'")
+    feature, _ = _fit_continuous_feature([-1.0, 0.5, 1.0], decimals=1)
+    feature.scaler = MagicMock(inverse_transform=lambda data: data)
+    result = feature.inverse_transform(np.array([[-0.001]], dtype="float32"))
+    assert not np.signbit(result).any()
+    rp_logger.info(SUCCESSFUL_MESSAGE)
+
+
+def test_continuous_feature_without_decimals_is_not_rounded(rp_logger):
+    rp_logger.info("Testing that float values are left as they are without 'decimals'")
+    feature, transformed = _fit_continuous_feature([0.0, 1.0, 10.0])
+    shifted = transformed + np.float32(1e-3)
+    assert np.array_equal(
+        feature.inverse_transform(shifted), np.abs(feature.scaler.inverse_transform(shifted))
+    )
+    rp_logger.info(SUCCESSFUL_MESSAGE)
+
+
+def test_continuous_feature_with_int_type_ignores_decimals(rp_logger):
+    rp_logger.info("Testing that integer columns are still returned as integers")
+    feature, transformed = _fit_continuous_feature([1, 5, 10], column_type=int, decimals=2)
+    result = feature.inverse_transform(transformed)
+    assert result.dtype == "int64"
+    assert result.ravel().tolist() == [1, 5, 10]
+    rp_logger.info(SUCCESSFUL_MESSAGE)
+
+
+def test_continuous_feature_decimals_survive_pickling(rp_logger):
+    rp_logger.info("Testing that 'decimals' is saved together with the feature")
+    feature, transformed = _fit_continuous_feature([0.25, 1.5, 10.75], decimals=2)
+    restored = pickle.loads(pickle.dumps(feature))
+    assert restored.decimals == 2
+    assert np.array_equal(
+        restored.inverse_transform(transformed), feature.inverse_transform(transformed)
+    )
+    rp_logger.info(SUCCESSFUL_MESSAGE)
+
+
+def test_continuous_feature_pickled_before_decimals_existed(rp_logger):
+    rp_logger.info("Testing that a feature of an already trained model still works")
+    feature, transformed = _fit_continuous_feature([0.25, 1.5, 10.75])
+    del feature.__dict__["decimals"]
+    restored = pickle.loads(pickle.dumps(feature))
+
+    assert "decimals" not in restored.__dict__
+    assert restored.inverse_transform(transformed).ravel() == pytest.approx([0.25, 1.5, 10.75])
     rp_logger.info(SUCCESSFUL_MESSAGE)

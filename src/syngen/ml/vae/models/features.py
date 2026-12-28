@@ -32,7 +32,32 @@ KURTOSIS_THRESHOLD = 50  # threshold for kurtosis to consider extreme outliers
 # happens during train-time fitting, before any model-side seeding takes effect
 # (EPMCTDM-7630). Value matches the train-time fitting seed in dataset.py.
 NORMALITY_SAMPLE_SEED = 42
+# Float columns with more decimals than this are treated as unrounded measurements
+# and their generated values are left as they are.
+MAX_DECIMALS = 6
 _CE_EPS = 1e-7  # clip for categorical cross-entropy, mirrors keras epsilon
+
+
+def count_decimals(data: pd.Series, max_decimals: int = MAX_DECIMALS) -> Union[int, None]:
+    """
+    Get the number of decimals the values of a float column are rounded to.
+    Missing and infinite values are ignored. Returns None if there are no values left
+    or if the values have more than 'max_decimals' decimals.
+    """
+    values = data.dropna().to_numpy()
+    if values.dtype.kind != "f":
+        values = values.astype("float64")
+    values = values[np.isfinite(values)]
+    if values.size == 0:
+        return None
+
+    # Tolerate only the representation error of the column's own float type
+    tolerance = 2 * np.spacing(np.abs(values)).astype("float64")
+    values = values.astype("float64")
+    for decimals in range(max_decimals + 1):
+        if (np.abs(values - np.round(values, decimals)) <= tolerance).all():
+            return decimals
+    return None
 
 
 class CharTokenizer:
@@ -222,8 +247,12 @@ class BinaryFeature(BaseFeature):
 
 class ContinuousFeature(BaseFeature):
     """
-    A class to process the continuous numeric features, including floats and integers
+    A class to process the continuous numeric features, including floats and integers.
+    If 'decimals' is set, the generated values of a float column are rounded to it.
     """
+
+    # Class-level default: features pickled before this attribute existed don't have it
+    decimals: Union[None, int] = None
 
     def __init__(
         self,
@@ -231,6 +260,7 @@ class ContinuousFeature(BaseFeature):
         decoder_layers: Union[None, tuple, int] = (60,),
         weight_randomizer: Union[None, bool, tuple] = None,
         column_type=float,
+        decimals: Union[None, int] = None,
     ):
         super().__init__(name=name)
         if decoder_layers is None:
@@ -252,6 +282,7 @@ class ContinuousFeature(BaseFeature):
         self.weight_randomizer = weight_randomizer
         self.loss_weight = _sample_loss_weight(weight_randomizer)
         self.column_type = column_type
+        self.decimals = decimals
         self.feature_type = "numeric"
 
     def fit(self, data: pd.DataFrame, **kwargs):
@@ -264,10 +295,17 @@ class ContinuousFeature(BaseFeature):
         return self.scaler.transform(data).astype("float32")
 
     def inverse_transform(self, data: np.ndarray) -> np.ndarray:
+        round_floats = self.column_type is float and self.decimals is not None
+        if round_floats:
+            # float32 can't hold values like 1234567.89
+            data = np.asarray(data, dtype="float64")
         reverse_transformed = self.scaler.inverse_transform(data)
         reverse_transformed = (
             np.abs(reverse_transformed) if self.is_positive else reverse_transformed
         )
+        if round_floats:
+            # Adding 0.0 turns -0.0 into 0.0
+            return np.round(reverse_transformed, self.decimals) + 0.0
         return (
             reverse_transformed
             if self.column_type is float

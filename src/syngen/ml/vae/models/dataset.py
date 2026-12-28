@@ -23,6 +23,7 @@ from syngen.ml.vae.models.features import (
     ContinuousFeature,
     DateFeature,
     BinaryFeature,
+    count_decimals,
 )
 from syngen.ml.utils import (
     get_nan_labels,
@@ -1406,6 +1407,8 @@ class Dataset:
         Assign float based feature to float columns
         """
         # num_bins = self.find_clusters(df, float_columns)
+        # Must be counted before the missing values are filled with the mean
+        decimals = count_decimals(self.df[feature])
         features = self._preprocess_nan_cols(feature, fillna_strategy="mean")
         if len(features) == 2 and features[1].endswith("_null"):
             self.null_num_column_names.append(features[1])
@@ -1414,8 +1417,14 @@ class Dataset:
         if len(features) == 3:
             self.null_num_column_names.append(features[1])
             self.zero_num_column_names.append(features[2])
-        for feature in features:
-            self.assign_feature(ContinuousFeature(feature, column_type=float), feature)
+        for index, feature in enumerate(features):
+            # Only the column itself is rounded, not its '_null' and '_zero' indicators
+            self.assign_feature(
+                ContinuousFeature(
+                    feature, column_type=float, decimals=decimals if index == 0 else None
+                ),
+                feature,
+            )
             logger.info(f"Column '{feature}' assigned as float based feature")
 
     def _assign_int_feature(self, feature):
