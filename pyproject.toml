@@ -12,7 +12,8 @@ dynamic = ["version"]
 description = "Synthetic data generation tool that uncovers patterns, trends, and correlations hidden within production datasets and replicates them in less protected environments, using ML models to deliver accurate, referentially intact datasets."
 readme = "README.md"
 requires-python = ">3.9,<3.12"
-license = { text = "GPLv3 License" }
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
 authors = [{ name = "EPAM Systems, Inc." }]
 maintainers = [{ name = "Sergei Kudrenko" }]
 keywords = ["data", "generation", "synthetic", "vae", "tabular"]
@@ -20,7 +21,6 @@ classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Operating System :: POSIX :: Linux",
     "Operating System :: Microsoft :: Windows",
-    "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
 ]
