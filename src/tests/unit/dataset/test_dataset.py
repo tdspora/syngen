@@ -4,13 +4,13 @@ import datetime
 import random
 import string
 import pickle
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pandas as pd
 
 from syngen.ml.vae.models.dataset import Dataset
 from syngen.ml.data_loaders import DataLoader
-from syngen.ml.utils import generate_uuids
+from syngen.ml.utils import generate_uuids, nan_labels_to_float
 from tests.conftest import SUCCESSFUL_MESSAGE, DIR_NAME
 
 CSV_SCHEMA = {"fields": {}, "format": "CSV"}
@@ -1504,4 +1504,39 @@ def test_preprocess_nan_cols_mode_is_deterministic_on_tie(rp_logger):
     assert len(set(filled)) == 1, (
         f"mode fill value must be stable regardless of global RNG state, got {set(filled)}"
     )
+    rp_logger.info(SUCCESSFUL_MESSAGE)
+
+
+@pytest.mark.parametrize(
+    "values, expected_decimals",
+    [
+        ([28.4, 15.99, 7.5, 3.25], {"price": 2}),
+        # The mean used for filling has many decimals and must not be counted
+        ([28.4, None, 15.99, 7.55], {"price": 2, "price_null": None}),
+        ([28.4, 0.0, 0.0, 15.99], {"price": 2, "price_zero": None}),
+        ([28.4, 0.0, 0.0, None], {"price": 1, "price_null": None, "price_zero": None}),
+        ([28.4, "N/A", 15.99, 7.55], {"price": 2, "price_null": None}),
+        ([1 / 3, 2.5, 7.1, 8.2], {"price": None}),
+    ]
+)
+@patch("syngen.ml.vae.models.dataset.fetch_config", return_value=MagicMock())
+def test_assign_float_feature_sets_decimals(
+    mock_fetch_config, values, expected_decimals, rp_logger
+):
+    rp_logger.info("Testing that decimals are counted on the values of the original column")
+    df = nan_labels_to_float(pd.DataFrame({"price": values}), {"price": "N/A"})
+    dataset = Dataset(
+        df=df,
+        schema=CSV_SCHEMA,
+        metadata={"mock_table": {}},
+        table_name="mock_table",
+        paths={"initial_order_of_columns_path": "mock_path"},
+        main_process="train",
+    )
+    dataset._assign_float_feature("price")
+
+    assert {name: feature.decimals for name, feature in dataset.features.items()} == (
+        expected_decimals
+    )
+    assert not dataset.df["price"].isna().any()
     rp_logger.info(SUCCESSFUL_MESSAGE)
