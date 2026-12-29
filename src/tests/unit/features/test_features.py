@@ -1,6 +1,7 @@
 import pickle
 import random
 
+import fastavro
 import pytest
 import numpy as np
 import pandas as pd
@@ -11,6 +12,7 @@ from sklearn.preprocessing import (
     QuantileTransformer
 )
 
+from syngen.ml.data_loaders import DataLoader
 from syngen.ml.vae.models.features import (
     BaseFeature,
     CharBasedTextFeature,
@@ -520,6 +522,54 @@ def test_select_scaler_is_deterministic_for_borderline_column(rp_logger):
 def test_count_decimals(values, expected_decimals, rp_logger):
     rp_logger.info("Testing count_decimals with different float values")
     assert count_decimals(pd.Series(values, dtype="float64")) == expected_decimals
+    rp_logger.info(SUCCESSFUL_MESSAGE)
+
+
+@pytest.mark.parametrize(
+    "values, expected_decimals",
+    [
+        ([28.4, 15.99, 7.5], 2),
+        ([28.4, None, -15.99], 2),
+        ([28.4, np.inf, 15.99], 2),
+        ([0.123456, 1.5], 6),
+        ([1 / 3, 2.5], None),
+        ([0.1234567, 1.5], None),
+    ]
+)
+def test_count_decimals_of_float32_values_cast_to_float64(values, expected_decimals, rp_logger):
+    rp_logger.info("Testing count_decimals with float32 values that were cast to float64")
+    data = pd.Series(values, dtype="float32").astype("float64")
+    assert count_decimals(data) == expected_decimals
+    rp_logger.info(SUCCESSFUL_MESSAGE)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        [28.399999618530273, 15.989999771118164, 0.1],  # 0.1 isn't a float32 value
+        [28.399999618530273, 1e300],                    # 1e300 is out of the float32 range
+    ]
+)
+def test_count_decimals_when_not_all_values_come_from_float32(values, rp_logger):
+    rp_logger.info("Testing count_decimals when only a part of the values come from float32")
+    assert count_decimals(pd.Series(values, dtype="float64")) is None
+    rp_logger.info(SUCCESSFUL_MESSAGE)
+
+
+def test_count_decimals_of_avro_float_field(tmp_path, rp_logger):
+    rp_logger.info("Testing count_decimals with a 'float' field loaded from an Avro file")
+    path = str(tmp_path / "prices.avro")
+    schema = {
+        "type": "record",
+        "name": "prices",
+        "fields": [{"name": "price", "type": ["null", "float"]}],
+    }
+    with open(path, "wb") as file:
+        fastavro.writer(file, schema, [{"price": value} for value in (28.4, 15.99, None, 7.5)])
+
+    data, _ = DataLoader(path).load_data()
+    assert data["price"].dtype == "float64"
+    assert count_decimals(data["price"]) == 2
     rp_logger.info(SUCCESSFUL_MESSAGE)
 
 

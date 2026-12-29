@@ -38,6 +38,20 @@ MAX_DECIMALS = 6
 _CE_EPS = 1e-7  # clip for categorical cross-entropy, mirrors keras epsilon
 
 
+def _find_decimals(
+    values: np.ndarray, spacing: np.ndarray, max_decimals: int
+) -> Union[int, None]:
+    """
+    Get the lowest number of decimals that keeps all values the same,
+    apart from the representation error of the float type with the given spacing.
+    """
+    tolerance = 2 * spacing.astype("float64")
+    for decimals in range(max_decimals + 1):
+        if (np.abs(values - np.round(values, decimals)) <= tolerance).all():
+            return decimals
+    return None
+
+
 def count_decimals(data: pd.Series, max_decimals: int = MAX_DECIMALS) -> Union[int, None]:
     """
     Get the number of decimals the values of a float column are rounded to.
@@ -52,12 +66,19 @@ def count_decimals(data: pd.Series, max_decimals: int = MAX_DECIMALS) -> Union[i
         return None
 
     # Tolerate only the representation error of the column's own float type
-    tolerance = 2 * np.spacing(np.abs(values)).astype("float64")
+    spacing = np.spacing(np.abs(values))
     values = values.astype("float64")
-    for decimals in range(max_decimals + 1):
-        if (np.abs(values - np.round(values, decimals)) <= tolerance).all():
-            return decimals
-    return None
+    decimals = _find_decimals(values, spacing, max_decimals)
+    if decimals is not None:
+        return decimals
+
+    # The values of a float32 column keep their error after a cast to float64, for example
+    # 28.4 becomes 28.399999618530273. Such values don't change in a cast to float32 and back
+    with np.errstate(over="ignore"):
+        narrow_values = values.astype("float32")
+    if not np.array_equal(narrow_values.astype("float64"), values):
+        return None
+    return _find_decimals(values, np.spacing(np.abs(narrow_values)), max_decimals)
 
 
 class CharTokenizer:
